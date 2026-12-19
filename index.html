@@ -93,6 +93,22 @@ label{display:block;font-weight:600;margin:12px 0 5px}
 .em button[aria-pressed=true]{background:#0f766e1a;border-color:var(--accent)}
 #toast{position:fixed;z-index:3000;left:50%;top:calc(80px + var(--sat));transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;text-align:center}
 #toast.on{opacity:1}
+/* days + sync */
+.pin{position:relative}.pin.dim,.lbl.dim{opacity:.4}
+.num{position:absolute;top:-8px;right:-8px;min-width:21px;height:21px;border-radius:11px;background:var(--dc);color:#fff;font:700 12px Figtree,system-ui,sans-serif;display:grid;place-items:center;border:2px solid #fff;padding:0 3px}
+.day{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden;background:#fff}
+.day.act{border-color:var(--dc);box-shadow:0 0 0 2px var(--dc)}
+.dh{display:flex;align-items:center;gap:6px;padding:8px 8px 8px 10px}
+.dh .c{width:22px;height:22px;border-radius:50%;background:var(--dc);border:0;flex:none}
+.dh .main{flex:1;min-width:0;border:0;background:none;text-align:left;padding:0}
+.stop{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;border-top:1px solid var(--line)}
+.stop .k{width:24px;height:24px;border-radius:50%;background:var(--dc);color:#fff;font-weight:700;font-size:13px;display:grid;place-items:center;flex:none}
+.stop .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;background:none;border:0;text-align:left;padding:0}
+.leg{font-size:12px;color:var(--muted);padding:2px 10px 2px 42px}
+.ib.sm{width:30px;height:30px;font-size:13px}
+.dadd{padding:8px 10px;border-top:1px solid var(--line)}
+#chip{font-size:12px;color:var(--muted)}
+.code{font-family:ui-monospace,monospace;background:var(--bg);padding:6px 10px;border-radius:8px;display:inline-block;margin:4px 0}
 /* mobile */
 @media (max-width:800px){
  #panel{position:fixed;left:0;right:0;bottom:0;width:auto;height:68vh;border-radius:20px 20px 0 0;border:0;box-shadow:0 -8px 30px #0b2a3a55;transform:translateY(105%);transition:transform .25s}
@@ -109,15 +125,18 @@ label{display:block;font-weight:600;margin:12px 0 5px}
 </head>
 <body>
 <aside id="panel" aria-label="Trip menu">
- <header><h1>🧭 Trip Planner</h1><button id="close" aria-label="Close menu">✕</button></header>
+ <header><h1>🧭 Trip Planner</h1><span id="chip"></span><button id="close" aria-label="Close menu">✕</button></header>
  <div class="tabs" role="tablist">
   <button role="tab" data-tab="places" aria-selected="true">Places</button>
+  <button role="tab" data-tab="days" aria-selected="false">Days</button>
   <button role="tab" data-tab="routes" aria-selected="false">Routes</button>
   <button role="tab" data-tab="trip" aria-selected="false">Trip</button>
  </div>
  <section class="sec on" id="t-places"></section>
+ <section class="sec" id="t-days"></section>
  <section class="sec" id="t-routes"></section>
  <section class="sec" id="t-trip">
+  <h3>Shared trip</h3><div id="sync"></div>
   <h3>Summary</h3><div id="stats"></div>
   <h3>Map style</h3>
   <select id="style" aria-label="Map style"><option value="osm">Streets</option><option value="topo">Terrain</option><option value="sat">Satellite</option></select>
@@ -167,9 +186,10 @@ const COLORS=['#e4572e','#f2a541','#2e9e6b','#1f8a9e','#3b6fd8','#7a5cd6','#c74a
 const ICONS=['📍','🏨','🍽️','☕','🏛️','🏖️','⛰️','🚉','✈️','🛒','🅿️','🎯'];
 const MODES={car:{i:'🚗',n:'Car',p:'car',v:80},bike:{i:'🚲',n:'Bike',p:'bike',v:15},foot:{i:'🚶',n:'Walk',p:'foot',v:5}};
 const KEY='tripplanner.v1';
-let S={places:[],routes:[],style:'osm'};
+let S={places:[],routes:[],days:[],active:null,style:'osm'};
 try{const j=JSON.parse(localStorage.getItem(KEY));if(j&&Array.isArray(j.places)&&Array.isArray(j.routes))S=Object.assign(S,j)}catch(e){}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}push()};
+const dayOf=id=>S.days.find(d=>d.id===id),actDay=()=>dayOf(S.active);
 const uid=()=>Math.random().toString(36).slice(2,10);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const P=id=>S.places.find(p=>p.id===id);
@@ -190,17 +210,17 @@ if(!('ontouchstart' in window))L.control.zoom({position:'bottomright'}).addTo(ma
 let tile;function setStyle(k){if(!TILES[k])k='osm';S.style=k;if(tile)map.removeLayer(tile);tile=L.tileLayer(TILES[k][0],{maxZoom:k==='topo'?17:19,attribution:TILES[k][1]}).addTo(map);$('#style').value=k;save()}
 const layers=L.layerGroup().addTo(map),routeLayer={};
 
-function pinIcon(p){const s=sel.includes(p.id);return L.divIcon({className:'',iconSize:[36,36],iconAnchor:[18,18],html:`<div class="pin${s?' sel':''}" style="--c:${p.color}">${p.emoji}</div><div class="lbl">${esc(p.name)}</div>`})}
-function routeHtml(r){const a=P(r.from),b=P(r.to);return `<b>${esc(a.name)} → ${esc(b.name)}</b><br>${MODES[r.mode].i} <b>${fmtT(r.dur)}</b> · ${fmtD(r.dist)}${r.est?'<br><small>Straight-line estimate, no road route found</small>':''}<br><button class="btn danger" onclick="TP.delRoute('${r.id}')">Remove route</button>`}
+function pinIcon(p){const s=sel.includes(p.id),d=actDay(),i=d?d.items.indexOf(p.id):-1,dim=d&&i<0?' dim':'';return L.divIcon({className:'',iconSize:[36,36],iconAnchor:[18,18],html:`<div class="pin${s?' sel':''}${dim}" style="--c:${p.color}">${p.emoji}${i>=0?`<span class="num" style="--dc:${d.color}">${i+1}</span>`:''}</div><div class="lbl${dim}">${esc(p.name)}</div>`})}
+function routeHtml(r){const a=P(r.from),b=P(r.to);const dd=dayOf(r.day);return `<b>${esc(a.name)} → ${esc(b.name)}</b>${dd?`<br><small>${esc(dd.name)}</small>`:''}<br>${MODES[r.mode].i} <b>${fmtT(r.dur)}</b> · ${fmtD(r.dist)}${r.est?'<br><small>Straight-line estimate, no road route found</small>':''}<br><button class="btn danger" onclick="TP.delRoute('${r.id}')">Remove route</button>`}
 
 function render(){
  layers.clearLayers();
  S.routes.forEach(r=>{const a=P(r.from),b=P(r.to);if(!a||!b)return;
-  const line=L.polyline(r.geo,{color:a.color,weight:5,opacity:.9,dashArray:r.mode==='bike'?'10 8':r.mode==='foot'?'2 9':null,lineCap:'round'});
+  const d=dayOf(r.day),line=L.polyline(r.geo,{color:d?d.color:a.color,weight:5,opacity:(S.active&&r.day!==S.active)?.2:.9,dashArray:r.mode==='bike'?'10 8':r.mode==='foot'?'2 9':null,lineCap:'round'});
   const hit=L.polyline(r.geo,{weight:24,opacity:0});
   [line,hit].forEach(l=>{l.bindPopup(()=>routeHtml(r));l.addTo(layers)});routeLayer[r.id]=hit});
  S.places.forEach(p=>{L.marker([p.lat,p.lng],{icon:pinIcon(p),title:p.name,keyboard:true}).on('click',()=>pick(p.id)).addTo(layers)});
- panels();bar();save();
+ panels();daysPanel();bar();save();
 }
 
 /* selecting */
@@ -210,31 +230,35 @@ function pick(id){
  else sel=[id];
  map.closePopup();render();
 }
+function dayRow(extra){return `<div class="modes" style="align-items:center"><select data-a="dayset" aria-label="Day" style="flex:1"><option value="">No day</option>${S.days.map(d=>`<option value="${d.id}"${d.id===S.active?' selected':''}>${esc(d.name)}</option>`).join('')}</select>${extra||''}</div>`}
 function bar(){
  const el=$('#bar');sel=sel.filter(id=>P(id));
  if(!sel.length){el.className='';el.innerHTML='';return}
- const a=P(sel[0]),b=sel[1]&&P(sel[1]);
- if(!b){el.className='on';el.innerHTML=`<div class="hd"><span class="n">${a.emoji} ${esc(a.name)}</span><button class="btn alt" data-a="edit" data-id="${a.id}">Edit</button><button class="ib" data-a="clear" aria-label="Deselect">✕</button></div><div class="hint">Now tap another place to connect it.</div>`;return}
+ const a=P(sel[0]),b=sel[1]&&P(sel[1]),ad=actDay();
+ if(!b){const add=ad&&!ad.items.includes(a.id)?`<button class="btn" data-a="today" data-id="${a.id}">Add to day</button>`:'';
+  el.className='on';el.innerHTML=`<div class="hd"><span class="n">${a.emoji} ${esc(a.name)}</span><button class="btn alt" data-a="edit" data-id="${a.id}">Edit</button><button class="ib" data-a="clear" aria-label="Deselect">✕</button></div>${S.days.length?dayRow(add):''}<div class="hint">Tap another place to connect it.</div>`;return}
  el.className='on';
  el.innerHTML=`<div class="hd"><span class="n">${a.emoji} ${esc(a.name)} → ${b.emoji} ${esc(b.name)}</span><button class="ib" data-a="swap" aria-label="Swap direction" title="Swap">⇄</button><button class="ib" data-a="clear" aria-label="Deselect">✕</button></div>
- <div class="modes">${Object.entries(MODES).map(([k,m])=>`<button data-a="mode" data-m="${k}" aria-pressed="${k===mode}">${m.i} ${m.n}</button>`).join('')}</div>
+ <div class="modes">${Object.entries(MODES).map(([k,m])=>`<button data-a="mode" data-m="${k}" aria-pressed="${k===mode}">${m.i} ${m.n}</button>`).join('')}</div>${S.days.length?dayRow():''}
  <button class="btn" style="width:100%" data-a="route" id="addr">Add route</button>`;
 }
+$('#bar').addEventListener('change',e=>{if(e.target.dataset.a==='dayset'){S.active=e.target.value||null;render()}});
 $('#bar').addEventListener('click',e=>{
  const t=e.target.closest('[data-a]');if(!t)return;const a=t.dataset.a;
  if(a==='clear'){sel=[];render()}
  else if(a==='swap'){sel.reverse();bar()}
  else if(a==='mode'){mode=t.dataset.m;bar()}
  else if(a==='edit')edit(t.dataset.id);
+ else if(a==='today'){const d=actDay();if(d&&!d.items.includes(t.dataset.id)){d.items.push(t.dataset.id);toast('Added as stop '+d.items.length);sel=[];render()}}
  else if(a==='route')addRoute(t);
 });
 
 async function addRoute(btn){
  const a=P(sel[0]),b=P(sel[1]);if(!a||!b)return;
- const old=S.routes.find(r=>r.from===a.id&&r.to===b.id&&r.mode===mode);
+ const old=S.routes.find(r=>r.from===a.id&&r.to===b.id&&r.mode===mode&&(r.day||null)===(S.active||null));
  if(old){openRoute(old.id);return}
  btn.disabled=true;btn.textContent='Finding route…';
- let r={id:uid(),from:a.id,to:b.id,mode};
+ let r={id:uid(),from:a.id,to:b.id,mode,day:S.active||null};
  try{
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),15000);
   const u=`https://routing.openstreetmap.de/routed-${MODES[mode].p}/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=simplified&geometries=geojson`;
@@ -245,7 +269,7 @@ async function addRoute(btn){
   r.dist=hav(a,b);r.dur=r.dist/1000/MODES[mode].v*3600;r.geo=[[a.lat,a.lng],[b.lat,b.lng]];r.est=true;
   toast('No road route found, showing a straight-line estimate');
  }
- S.routes.push(r);sel=[];render();
+ S.routes.push(r);const dd=actDay();if(dd)[a.id,b.id].forEach(i=>{if(!dd.items.includes(i))dd.items.push(i)});sel=[];render();
  map.fitBounds(L.latLngBounds(r.geo),{padding:[60,60],maxZoom:14});
  setTimeout(()=>openRoute(r.id),350);
 }
@@ -286,7 +310,7 @@ function panels(){
  const pl=$('#t-places');
  pl.innerHTML=S.places.length?S.places.map(p=>`<div class="item${sel.includes(p.id)?' sel':''}"><span class="dot" style="--c:${p.color}">${p.emoji}</span><button class="main" data-a="go" data-id="${p.id}"><div class="t">${esc(p.name)}</div><div class="s">${p.note?esc(p.note):'No notes'}</div></button><button class="ib" data-a="edit" data-id="${p.id}" aria-label="Edit ${esc(p.name)}">✎</button></div>`).join(''):'<div class="empty">No places yet. Search for a place above, or tap anywhere on the map and choose Add place.</div>';
  const rl=$('#t-routes');
- rl.innerHTML=S.routes.length?S.routes.map(r=>{const a=P(r.from),b=P(r.to);return a&&b?`<div class="item"><span class="dot" style="--c:${a.color}">${MODES[r.mode].i}</span><button class="main" data-a="route" data-id="${r.id}"><div class="t">${esc(a.name)} → ${esc(b.name)}</div><div class="s">${fmtT(r.dur)} · ${fmtD(r.dist)}${r.est?' · estimate':''}</div></button><button class="ib" data-a="del" data-id="${r.id}" aria-label="Remove route">🗑</button></div>`:''}).join(''):'<div class="empty">No routes yet. Tap one place on the map, then another, and press Add route.</div>';
+ rl.innerHTML=S.routes.length?S.routes.map(r=>{const a=P(r.from),b=P(r.to);return a&&b?`<div class="item"><span class="dot" style="--c:${(dayOf(r.day)||a).color}">${MODES[r.mode].i}</span><button class="main" data-a="route" data-id="${r.id}"><div class="t">${esc(a.name)} → ${esc(b.name)}</div><div class="s">${fmtT(r.dur)} · ${fmtD(r.dist)}${r.est?' · estimate':''}</div></button><button class="ib" data-a="del" data-id="${r.id}" aria-label="Remove route">🗑</button></div>`:''}).join(''):'<div class="empty">No routes yet. Tap one place on the map, then another, and press Add route.</div>';
  const tot={};S.routes.forEach(r=>{tot[r.mode]=(tot[r.mode]||0)+r.dur});
  $('#stats').innerHTML=`<div class="stat"><span>Places</span><b>${S.places.length}</b></div><div class="stat"><span>Routes</span><b>${S.routes.length}</b></div>`+Object.keys(tot).map(k=>`<div class="stat"><span>${MODES[k].i} Total ${MODES[k].n.toLowerCase()} time</span><b>${fmtT(tot[k])}</b></div>`).join('');
 }
@@ -318,7 +342,7 @@ $('#pf').addEventListener('submit',e=>{
  if(e.submitter&&e.submitter.value==='save'){const p=P(editing);if(p){p.name=$('#pn').value.trim()||'Untitled place';p.color=ec;p.emoji=ei;p.note=$('#pt').value.trim();render()}}
 });
 $('#pdel').onclick=()=>{if(!confirm('Delete this place and the routes connected to it?'))return;
- S.places=S.places.filter(p=>p.id!==editing);S.routes=S.routes.filter(r=>r.from!==editing&&r.to!==editing);$('#dlg').close();render()};
+ S.places=S.places.filter(p=>p.id!==editing);S.routes=S.routes.filter(r=>r.from!==editing&&r.to!==editing);S.days.forEach(d=>d.items=d.items.filter(i=>i!==editing));$('#dlg').close();render()};
 
 /* trip tab */
 $('#style').onchange=e=>setStyle(e.target.value);
@@ -326,9 +350,9 @@ $('#exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObje
 $('#imp').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;
  try{const j=JSON.parse(await f.text());if(!Array.isArray(j.places)||!Array.isArray(j.routes))throw 0;
-  if(!confirm('Replace your current trip with this file?'))return;S=Object.assign({places:[],routes:[],style:'osm'},j);sel=[];setStyle(S.style);render();$('#file').value='';fit();toast('Trip imported')}
+  if(!confirm('Replace your current trip with this file?'))return;S=Object.assign({places:[],routes:[],days:[],active:null,style:'osm'},j);S.days=S.days||[];sel=[];setStyle(S.style);render();$('#file').value='';fit();toast('Trip imported')}
  catch(err){toast('That file is not a trip exported from this planner')}};
-$('#clr').onclick=()=>{if(confirm('Delete all places and routes?')){S.places=[];S.routes=[];sel=[];render()}};
+$('#clr').onclick=()=>{if(confirm('Delete all places and routes?')){S.places=[];S.routes=[];S.days=[];S.active=null;sel=[];render()}};
 
 /* fabs */
 function fit(){if(S.places.length)map.fitBounds(L.latLngBounds(S.places.map(p=>[p.lat,p.lng])),{padding:[70,70],maxZoom:13})}
@@ -336,8 +360,92 @@ $('#fit').onclick=()=>S.places.length?fit():toast('Add a place first');
 $('#loc').onclick=()=>{if(!navigator.geolocation)return toast('Location is not available here');
  navigator.geolocation.getCurrentPosition(p=>{const ll={lat:p.coords.latitude,lng:p.coords.longitude};map.setView(ll,13);askAdd(ll,'My location')},()=>toast('Could not get your location. Check the browser permission.'),{timeout:10000})};
 
+/* days */
+function daysPanel(){
+ const el=$('#t-days');
+ let h=`<div class="row" style="margin-top:0"><button class="btn" data-a="dnew">+ New day</button>${S.active?'<button class="btn alt" data-a="dall">Show all days</button>':''}</div>`;
+ if(!S.days.length)h+='<div class="empty">No days yet. Add a day, then add places in the order you will visit them. Routes you add while a day is selected belong to that day and get its color.</div>';
+ S.days.forEach(d=>{
+  const act=S.active===d.id,stops=d.items.map(P).filter(Boolean);let tot=0,body='';
+  stops.forEach((p,i)=>{
+   body+=`<div class="stop"><span class="k">${i+1}</span><button class="nm" data-a="dgo" data-id="${p.id}">${p.emoji} ${esc(p.name)}</button><button class="ib sm" data-a="dup" data-d="${d.id}" data-i="${i}" aria-label="Move up"${i?'':' disabled'}>↑</button><button class="ib sm" data-a="ddn" data-d="${d.id}" data-i="${i}" aria-label="Move down"${i<stops.length-1?'':' disabled'}>↓</button><button class="ib sm" data-a="drem" data-d="${d.id}" data-i="${i}" aria-label="Remove from day">✕</button></div>`;
+   const n=stops[i+1];if(n){const r=S.routes.find(x=>x.from===p.id&&x.to===n.id&&x.day===d.id)||S.routes.find(x=>x.from===p.id&&x.to===n.id);
+    if(r){if(r.day===d.id)tot+=r.dur;body+=`<div class="leg">${MODES[r.mode].i} ${fmtT(r.dur)} · ${fmtD(r.dist)}</div>`}else body+=`<div class="leg">No route yet</div>`}
+  });
+  const free=S.places.filter(p=>!d.items.includes(p.id));
+  h+=`<div class="day${act?' act':''}" style="--dc:${d.color}"><div class="dh"><button class="c" data-a="dcol" data-d="${d.id}" aria-label="Change color"></button><button class="main" data-a="dtog" data-d="${d.id}"><div class="t" style="font-weight:700">${esc(d.name)}</div><div class="s" style="font-size:13px;color:var(--muted)">${stops.length} stops${tot?' · '+fmtT(tot)+' travel':''}</div></button><button class="ib sm" data-a="dren" data-d="${d.id}" aria-label="Rename day">✎</button><button class="ib sm" data-a="ddel" data-d="${d.id}" aria-label="Delete day">🗑</button></div>${body}${free.length?`<div class="dadd"><select data-a="dpick" data-d="${d.id}" aria-label="Add a place to ${esc(d.name)}"><option value="">+ Add a place…</option>${free.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>`:''}</div>`;
+ });
+ el.innerHTML=h;
+}
+$('#t-days').addEventListener('click',e=>{
+ const t=e.target.closest('[data-a]');if(!t||t.tagName==='SELECT')return;const a=t.dataset.a,d=dayOf(t.dataset.d),i=+t.dataset.i;
+ if(a==='dnew'){const n=prompt('Name this day','Day '+(S.days.length+1));if(n===null)return;const nd={id:uid(),name:n.trim()||'Day '+(S.days.length+1),color:COLORS[S.days.length%COLORS.length],items:[]};S.days.push(nd);S.active=nd.id;render()}
+ else if(a==='dall'){S.active=null;render()}
+ else if(a==='dtog'){S.active=S.active===d.id?null:d.id;render();const ps=d.items.map(P).filter(Boolean);if(S.active&&ps.length)map.fitBounds(L.latLngBounds(ps.map(p=>[p.lat,p.lng])),{padding:[70,70],maxZoom:13});closePanel()}
+ else if(a==='dren'){const n=prompt('Rename day',d.name);if(n&&n.trim()){d.name=n.trim();render()}}
+ else if(a==='ddel'){if(confirm('Delete '+d.name+'? Your places stay on the map.')){S.days=S.days.filter(x=>x!==d);S.routes.forEach(r=>{if(r.day===d.id)r.day=null});if(S.active===d.id)S.active=null;render()}}
+ else if(a==='dcol'){const k=COLORS.indexOf(d.color);d.color=COLORS[(k+1)%COLORS.length];render()}
+ else if(a==='dup'&&i>0){[d.items[i-1],d.items[i]]=[d.items[i],d.items[i-1]];render()}
+ else if(a==='ddn'&&i<d.items.length-1){[d.items[i+1],d.items[i]]=[d.items[i],d.items[i+1]];render()}
+ else if(a==='drem'){d.items.splice(i,1);render()}
+ else if(a==='dgo'){const p=P(t.dataset.id);closePanel();map.setView([p.lat,p.lng],Math.max(map.getZoom(),12))}
+});
+$('#t-days').addEventListener('change',e=>{const t=e.target;if(t.dataset.a==='dpick'&&t.value){const d=dayOf(t.dataset.d);d.items.push(t.value);S.active=d.id;render()}});
+
+/* sync (Firebase Realtime Database over plain HTTPS) */
+const SYNC_URL='https://planeringsapp-a793e-default-rtdb.europe-west1.firebasedatabase.app/';/* paste your Firebase Realtime Database URL here, e.g. https://my-trip-default-rtdb.europe-west1.firebasedatabase.app */
+const cid=uid(),CK=KEY+'.code',WK=KEY+'.was';
+let code=null,es=null,lastSent='',saveT,first=true,remote=false,stat='';
+try{code=localStorage.getItem(CK)}catch(e){}
+const hm=location.hash.match(/trip=([\w-]{6,40})/);if(hm){code=hm[1];try{localStorage.setItem(CK,code)}catch(e){}}
+const arr=x=>Array.isArray(x)?x:(x&&typeof x==='object'?Object.values(x):[]);
+const norm=d=>({places:arr(d.places),routes:arr(d.routes).map(r=>Object.assign({},r,{geo:arr(r.geo).map(arr)})),days:arr(d.days).map(x=>Object.assign({},x,{items:arr(x.items)}))});
+const payload=()=>JSON.stringify({places:S.places,routes:S.routes,days:S.days});
+const surl=()=>SYNC_URL.replace(/\/$/,'')+'/trips/'+code+'.json';
+function setStatus(t){stat=t;$('#chip').textContent=code&&SYNC_URL?t:'';renderSync()}
+function push(){
+ if(!code||!SYNC_URL||remote)return;const p=payload();if(p===lastSent)return;
+ clearTimeout(saveT);saveT=setTimeout(()=>{
+  lastSent=p;setStatus('Saving…');
+  fetch(surl(),{method:'PUT',body:JSON.stringify(Object.assign(JSON.parse(p),{by:cid,t:Date.now()}))}).then(r=>{if(!r.ok)throw 0;setStatus('Synced')}).catch(()=>{lastSent='';setStatus('Not saved, check connection')});
+ },500);
+}
+function connect(){
+ if(es){es.close();es=null}
+ if(!code||!SYNC_URL){setStatus('');return}
+ first=true;setStatus('Connecting…');
+ es=new EventSource(surl());
+ es.addEventListener('put',ev=>{
+  let m;try{m=JSON.parse(ev.data)}catch(e){return}
+  if(!m||m.path!=='/')return;const d=m.data;
+  if(d==null){if(first){first=false;lastSent='';try{localStorage.setItem(WK,code)}catch(e){}push()}setStatus('Synced');return}
+  if(d.by===cid){first=false;setStatus('Synced');return}
+  if(first){let was=false;try{was=localStorage.getItem(WK)===code}catch(e){}
+   if(!was&&S.places.length&&!confirm('This shared trip already exists. Replace the trip on this device with it?')){disconnect();return}
+   try{localStorage.setItem(WK,code)}catch(e){}}
+  const n=norm(d);remote=true;S.places=n.places;S.routes=n.routes;S.days=n.days;
+  if(S.active&&!dayOf(S.active))S.active=null;sel=sel.filter(id=>P(id));
+  render();remote=false;lastSent=payload();first=false;setStatus('Synced');
+ });
+ es.onerror=()=>setStatus('Offline, reconnecting…');
+}
+function disconnect(){if(es)es.close();es=null;code=null;try{localStorage.removeItem(CK);localStorage.removeItem(WK)}catch(e){}history.replaceState(null,'',location.pathname);setStatus('')}
+function renderSync(){
+ const el=$('#sync');if(!el)return;
+ if(!SYNC_URL){el.innerHTML='<small>Sharing is not set up yet. Paste your Firebase database URL into SYNC_URL near the end of the script in index.html, then reload.</small>';return}
+ if(!code){el.innerHTML='<small>Start a shared trip and send the link to your mom. You will both see the same places, days and routes, and changes show up live.</small><div class="row"><button class="btn" data-a="snew">Start shared trip</button></div><input type="text" id="jc" placeholder="Or paste a trip code to join" aria-label="Trip code"><div class="row"><button class="btn alt" data-a="sjoin">Join</button></div>';return}
+ el.innerHTML=`<div><b>${esc(stat||'Connected')}</b></div><div class="code">${esc(code)}</div><div class="row"><button class="btn" data-a="slink">Copy invite link</button><button class="btn alt" data-a="sleave">Leave</button></div><small>Anyone with this link can edit the trip, so only share it with people you trust.</small>`;
+}
+$('#sync').addEventListener('click',async e=>{
+ const t=e.target.closest('[data-a]');if(!t)return;const a=t.dataset.a;
+ if(a==='snew'){code=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>'abcdefghjkmnpqrstuvwxyz23456789'[b%31]).join('');try{localStorage.setItem(CK,code)}catch(e){}connect()}
+ else if(a==='sjoin'){const v=$('#jc').value.trim().replace(/^.*trip=/,'');if(!/^[\w-]{6,40}$/.test(v))return toast('That code does not look right');code=v;try{localStorage.setItem(CK,code)}catch(e){}connect()}
+ else if(a==='slink'){const u=location.origin+location.pathname+'#trip='+code;try{await navigator.clipboard.writeText(u);toast('Link copied')}catch(e){prompt('Copy this link',u)}}
+ else if(a==='sleave'){if(confirm('Stop syncing on this device? Your trip stays here.'))disconnect()}
+});
+
 window.TP={addPending(){if(pending)addPlace(pending);pending=null},delRoute};
-setStyle(S.style);render();fit();
+S.days=S.days||[];setStyle(S.style);render();fit();connect();renderSync();
 if(!S.places.length)setTimeout(()=>toast('Tap the map or search to add your first place'),600);
 })();
 </script>
